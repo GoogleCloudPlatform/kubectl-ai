@@ -15,12 +15,17 @@
 package gollm
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"testing"
 
 	anthropic "github.com/anthropics/anthropic-sdk-go"
+	"github.com/anthropics/anthropic-sdk-go/option"
 )
 
 // TestAnthropicProviderRegistration verifies that the "anthropic" provider
@@ -387,6 +392,40 @@ func TestAnthropicStreamResponseUsageMetadata(t *testing.T) {
 			t.Error("expected nil Candidates for usage-only response")
 		}
 	})
+}
+
+// TestAnthropicSendTopLevelCacheControl verifies that Send sets a top-level
+// cache_control on the request only when prompt caching is enabled.
+func TestAnthropicSendTopLevelCacheControl(t *testing.T) {
+	for _, caching := range []bool{true, false} {
+		t.Run(fmt.Sprintf("promptCaching=%v", caching), func(t *testing.T) {
+			var body map[string]any
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				raw, _ := io.ReadAll(r.Body)
+				if err := json.Unmarshal(raw, &body); err != nil {
+					t.Errorf("invalid request body: %v", err)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				fmt.Fprint(w, `{"id":"msg_1","type":"message","role":"assistant","model":"test-model","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`)
+			}))
+			defer srv.Close()
+
+			client := anthropic.NewClient(option.WithBaseURL(srv.URL), option.WithAPIKey("test"), option.WithMaxRetries(0))
+			c := &anthropicChatSession{
+				client:        &client,
+				model:         "test-model",
+				systemPrompt:  "system",
+				promptCaching: caching,
+			}
+			if _, err := c.Send(context.Background(), "hello"); err != nil {
+				t.Fatalf("Send failed: %v", err)
+			}
+			_, has := body["cache_control"]
+			if has != caching {
+				t.Errorf("top-level cache_control present = %v, want %v", has, caching)
+			}
+		})
+	}
 }
 
 // TestAnthropicMaxTokensDefault verifies that the package-level default is 4096.

@@ -347,6 +347,11 @@ func (c *anthropicChatSession) Send(ctx context.Context, contents ...any) (ChatR
 		params.Tools = c.tools
 	}
 
+	if c.promptCaching {
+		// Also cache the growing conversation so earlier turns are read from cache
+		params.CacheControl = anthropic.NewCacheControlEphemeralParam()
+	}
+
 	if c.extendedThinking {
 		params.Thinking = anthropic.ThinkingConfigParamOfEnabled(thinkingBudget)
 	}
@@ -388,6 +393,11 @@ func (c *anthropicChatSession) SendStreaming(ctx context.Context, contents ...an
 
 	if len(c.tools) > 0 {
 		params.Tools = c.tools
+	}
+
+	if c.promptCaching {
+		// Also cache the growing conversation so earlier turns are read from cache
+		params.CacheControl = anthropic.NewCacheControlEphemeralParam()
 	}
 
 	if c.extendedThinking {
