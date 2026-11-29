@@ -144,6 +144,10 @@ func (s *Agent) GetSession() *api.Session {
 	s.sessionMu.Lock()
 	defer s.sessionMu.Unlock()
 
+	if s.Session == nil {
+		return nil
+	}
+
 	// Create a shallow copy of the session struct. The Messages slice header
 	// is also copied, providing the caller with a snapshot of the messages
 	// at this point in time. The UI should treat the messages as read-only
@@ -166,8 +170,10 @@ func (c *Agent) addMessage(source api.MessageSource, messageType api.MessageType
 
 	// Don't store UI control signals - they're not part of the conversation
 	if messageType != api.MessageTypeUserInputRequest {
-		c.Session.ChatMessageStore.AddChatMessage(message)
-		c.Session.LastModified = time.Now()
+		if c.Session != nil && c.Session.ChatMessageStore != nil {
+			c.Session.ChatMessageStore.AddChatMessage(message)
+			c.Session.LastModified = time.Now()
+		}
 	}
 	c.Output <- message
 	return message
@@ -180,8 +186,10 @@ func (c *Agent) setAgentState(newState api.AgentState) {
 	currentState := c.agentState()
 	if currentState != newState {
 		klog.Infof("Agent state changing from %s to %s", currentState, newState)
-		c.Session.AgentState = newState
-		c.Session.LastModified = time.Now()
+		if c.Session != nil {
+			c.Session.AgentState = newState
+			c.Session.LastModified = time.Now()
+		}
 	}
 }
 func (c *Agent) AgentState() api.AgentState {
@@ -193,6 +201,9 @@ func (c *Agent) AgentState() api.AgentState {
 // agentState returns the agent state without locking.
 // The caller is responsible for locking.
 func (c *Agent) agentState() api.AgentState {
+	if c.Session == nil {
+		return api.AgentStateIdle
+	}
 	return c.Session.AgentState
 }
 
@@ -552,7 +563,9 @@ func (c *Agent) Run(ctx context.Context, initialQuery string) error {
 								log.Error(err, "error dispatching tool calls")
 								c.setAgentState(api.AgentStateDone)
 								c.pendingFunctionCalls = []ToolCallAnalysis{}
-								c.Session.LastModified = time.Now()
+								if c.Session != nil {
+									c.Session.LastModified = time.Now()
+								}
 								c.addMessage(api.MessageSourceAgent, api.MessageTypeError, "Error: "+err.Error())
 								// In RunOnce mode, exit on tool execution error
 								if c.RunOnce {
@@ -571,7 +584,9 @@ func (c *Agent) Run(ctx context.Context, initialQuery string) error {
 							c.currIteration = c.currIteration + 1
 							c.pendingFunctionCalls = []ToolCallAnalysis{}
 							c.setAgentState(api.AgentStateRunning)
-							c.Session.LastModified = time.Now()
+							if c.Session != nil {
+								c.Session.LastModified = time.Now()
+							}
 						}
 
 					default:
@@ -709,7 +724,9 @@ func (c *Agent) Run(ctx context.Context, initialQuery string) error {
 					log.Error(err, "error analyzing tool calls")
 					c.setAgentState(api.AgentStateDone)
 					c.pendingFunctionCalls = []ToolCallAnalysis{}
-					c.Session.LastModified = time.Now()
+					if c.Session != nil {
+						c.Session.LastModified = time.Now()
+					}
 					c.addMessage(api.MessageSourceAgent, api.MessageTypeError, "Error: "+err.Error())
 					c.lastErr = err
 					continue
@@ -759,7 +776,9 @@ func (c *Agent) Run(ctx context.Context, initialQuery string) error {
 					if c.RunOnce {
 						var commandDescriptions []string
 						for _, call := range c.pendingFunctionCalls {
-							commandDescriptions = append(commandDescriptions, call.ParsedToolCall.Description())
+							if call.ParsedToolCall != nil {
+								commandDescriptions = append(commandDescriptions, call.ParsedToolCall.Description())
+							}
 						}
 						errorMessage := "RunOnce mode cannot handle permission requests. The following commands require approval:\n* " + strings.Join(commandDescriptions, "\n* ")
 						errorMessage += "\nUse --skip-permissions flag to bypass permission checks in RunOnce mode."
@@ -773,7 +792,9 @@ func (c *Agent) Run(ctx context.Context, initialQuery string) error {
 
 					var commandDescriptions []string
 					for _, call := range c.pendingFunctionCalls {
-						commandDescriptions = append(commandDescriptions, call.ParsedToolCall.Description())
+						if call.ParsedToolCall != nil {
+							commandDescriptions = append(commandDescriptions, call.ParsedToolCall.Description())
+						}
 					}
 					confirmationPrompt := "The following commands require your approval to run:\n* " + strings.Join(commandDescriptions, "\n* ")
 					confirmationPrompt += "\n\nDo you want to proceed ?"
@@ -799,7 +820,9 @@ func (c *Agent) Run(ctx context.Context, initialQuery string) error {
 					log.Error(err, "error dispatching tool calls")
 					c.setAgentState(api.AgentStateDone)
 					c.pendingFunctionCalls = []ToolCallAnalysis{}
-					c.Session.LastModified = time.Now()
+					if c.Session != nil {
+						c.Session.LastModified = time.Now()
+					}
 					c.addMessage(api.MessageSourceAgent, api.MessageTypeError, "Error: "+err.Error())
 					c.lastErr = err
 					continue
@@ -1099,6 +1122,9 @@ func (c *Agent) DispatchToolCalls(ctx context.Context) error {
 	log := klog.FromContext(ctx)
 	// execute all pending function calls
 	for _, call := range c.pendingFunctionCalls {
+		if call.ParsedToolCall == nil {
+			continue
+		}
 		// Only show "Running" message and proceed with execution for non-interactive commands
 		toolDescription := call.ParsedToolCall.Description()
 
@@ -1170,11 +1196,13 @@ func (c *Agent) analyzeToolCalls(ctx context.Context, toolCalls []gollm.Function
 		if err != nil {
 			return nil, fmt.Errorf("error parsing tool call: %w", err)
 		}
-		toolCallAnalysis[i].IsInteractive, err = toolCall.GetTool().IsInteractive(call.Arguments)
-		if err != nil {
-			toolCallAnalysis[i].IsInteractiveError = err
+		if toolCall != nil && toolCall.GetTool() != nil {
+			toolCallAnalysis[i].IsInteractive, err = toolCall.GetTool().IsInteractive(call.Arguments)
+			if err != nil {
+				toolCallAnalysis[i].IsInteractiveError = err
+			}
+			toolCallAnalysis[i].ModifiesResourceStr = toolCall.GetTool().CheckModifiesResource(call.Arguments)
 		}
-		toolCallAnalysis[i].ModifiesResourceStr = toolCall.GetTool().CheckModifiesResource(call.Arguments)
 		toolCallAnalysis[i].ParsedToolCall = toolCall
 	}
 	return toolCallAnalysis, nil
@@ -1194,15 +1222,22 @@ func (c *Agent) handleChoice(ctx context.Context, choice *api.UserChoiceResponse
 		c.SkipPermissions = true
 		dispatchToolCalls = true
 	case 3:
-		c.currChatContent = append(c.currChatContent, gollm.FunctionCallResult{
-			ID:   c.pendingFunctionCalls[0].FunctionCall.ID,
-			Name: c.pendingFunctionCalls[0].FunctionCall.Name,
-			Result: map[string]any{
-				"error":     "User declined to run this operation.",
-				"status":    "declined",
-				"retryable": false,
-			},
-		})
+		for _, call := range c.pendingFunctionCalls {
+			if c.EnableToolUseShim {
+				observation := fmt.Sprintf("Result of running %q:\nUser declined to run this operation.", call.FunctionCall.Name)
+				c.currChatContent = append(c.currChatContent, observation)
+			} else {
+				c.currChatContent = append(c.currChatContent, gollm.FunctionCallResult{
+					ID:   call.FunctionCall.ID,
+					Name: call.FunctionCall.Name,
+					Result: map[string]any{
+						"error":     "User declined to run this operation.",
+						"status":    "declined",
+						"retryable": false,
+					},
+				})
+			}
+		}
 		c.pendingFunctionCalls = []ToolCallAnalysis{}
 		dispatchToolCalls = false
 		c.addMessage(api.MessageSourceAgent, api.MessageTypeError, "Operation was skipped. User declined to run this operation.")
