@@ -439,6 +439,21 @@ func (cs *openAIChatSession) SendStreaming(ctx context.Context, contents ...any)
 			return
 		}
 
+		// Some providers send one chunk with the whole tool call and then end
+		// the stream without a chunk carrying finish_reason, so
+		// JustFinishedToolCall never fired in the loop. Report whatever the
+		// accumulator completed but we have not sent yet.
+		for _, tc := range pendingToolCalls(&acc, currentToolCalls) {
+			currentToolCalls = append(currentToolCalls, tc)
+			if !yield(&openAIChatStreamResponse{
+				accumulator: acc,
+				content:     "",
+				toolCalls:   []openai.ChatCompletionMessageToolCall{tc},
+			}, nil) {
+				return
+			}
+		}
+
 		// Update conversation history with the complete message
 		if lastResponseChunk != nil {
 			completeMessage := openai.ChatCompletionMessage{
@@ -454,6 +469,34 @@ func (cs *openAIChatSession) SendStreaming(ctx context.Context, contents ...any)
 				"tool_calls", len(completeMessage.ToolCalls))
 		}
 	}, nil
+}
+
+// pendingToolCalls returns the tool calls the accumulator completed that were
+// never reported through JustFinishedToolCall.
+func pendingToolCalls(acc *openai.ChatCompletionAccumulator, reported []openai.ChatCompletionMessageToolCall) []openai.ChatCompletionMessageToolCall {
+	if len(acc.Choices) == 0 {
+		return nil
+	}
+	var pending []openai.ChatCompletionMessageToolCall
+	for _, tc := range acc.Choices[0].Message.ToolCalls {
+		if !hasToolCall(reported, tc) {
+			pending = append(pending, tc)
+		}
+	}
+	return pending
+}
+
+// hasToolCall reports whether calls already contains want.
+func hasToolCall(calls []openai.ChatCompletionMessageToolCall, want openai.ChatCompletionMessageToolCall) bool {
+	for _, c := range calls {
+		if want.ID != "" && c.ID == want.ID {
+			return true
+		}
+		if want.ID == "" && c.Function.Name == want.Function.Name && c.Function.Arguments == want.Function.Arguments {
+			return true
+		}
+	}
+	return false
 }
 
 // IsRetryableError determines if an error from the OpenAI API should be retried.
