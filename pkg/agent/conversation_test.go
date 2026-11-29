@@ -404,3 +404,39 @@ func TestAgent_NewSession_NoDeadlock(t *testing.T) {
 		t.Fatal("NewSession timed out (potential deadlock)")
 	}
 }
+
+func TestAgent_RunOneRound_UnknownTool(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	ctx := context.Background()
+	chat := mocks.NewMockChat(ctrl)
+
+	chat.EXPECT().Send(gomock.Any(), gomock.Any()).Return(&gollm.Response{
+		FunctionCalls: []*gollm.FunctionCall{
+			{
+				Name:      "scan_image_with_trivy",
+				Arguments: map[string]any{"image": "ringtail/rcapi:0.1"},
+			},
+		},
+	}, nil).Times(1)
+
+	chat.EXPECT().Send(gomock.Any(), gomock.Any()).Return(&gollm.Response{
+		Text: "handled missing tool",
+	}, nil).AnyTimes()
+
+	store := sessions.NewInMemoryChatStore()
+	a := &Agent{
+		Input:           make(chan any, 100),
+		Output:          make(chan any, 100),
+		llmChat:         chat,
+		SkipPermissions: true,
+		Session:         &api.Session{ChatMessageStore: store},
+	}
+	a.Tools.Init()
+
+	_, err := a.RunOneRound(ctx, "diagnose default pod risks")
+	if err != nil {
+		t.Fatalf("RunOneRound failed: %v", err)
+	}
+}
