@@ -259,7 +259,7 @@ Here's a complete configuration file with all available options and their defaul
 ```yaml
 # LLM provider configuration
 llmProvider: "gemini"               # Default LLM provider
-model: "gemini-2.5-pro-preview-06-05" # Default model
+model: "gemini-3.8-flash"           # Default model
 skipVerifySSL: false              # Skip SSL verification for LLM API calls
 
 # Tool and permission settings
