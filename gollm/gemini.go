@@ -88,7 +88,7 @@ func NewGeminiAPIClient(ctx context.Context, opt GeminiAPIClientOptions) (*Googl
 type VertexAIClientOptions struct {
 	// GCP Project ID for Vertex AI. Required for BackendVertexAI.
 	Project string
-	// GCP Location/Region for Vertex AI. Required for BackendVertexAI. See https://cloud.google.com/vertex-ai/docs/general/locations
+	// GCP Location/Region for Vertex AI. Defaults to "global". Multi-regions "us" and "eu" are also accepted. See https://cloud.google.com/vertex-ai/docs/general/locations
 	Location string
 }
 
@@ -166,10 +166,11 @@ func NewVertexAIClient(ctx context.Context, opt VertexAIClientOptions) (*GoogleA
 			}
 		}
 
-		// Fallback to us-central1
+		// Fallback to the global endpoint: recent models (Gemini 3 previews, Gemini 4)
+		// are not served from regional endpoints such as us-central1.
 		if location == "" {
-			location = "us-central1"
-			log.Info("defaulted location for vertex client", "location", opt.Location)
+			location = "global"
+			log.Info("defaulted location for vertex client", "location", location)
 		}
 
 		cc.Location = location
