@@ -448,6 +448,18 @@ func (c *GeminiChat) SendStreaming(ctx context.Context, contents ...any) (ChatRe
 	return func(yield func(ChatResponse, error) bool) {
 		next, stop := iter.Pull2(stream)
 		defer stop()
+
+		// Record the streamed chunks as a single model turn. Gemini 3+ validates thought
+		// signatures and expects parallel function calls to be in the same turn, so the
+		// parts must be replayed unchanged. Parts without data (the API sends an empty
+		// one with the final STOP) are rejected by the API when sent back, so skip them.
+		var modelParts []*genai.Part
+		defer func() {
+			if len(modelParts) > 0 {
+				c.history = append(c.history, &genai.Content{Role: "model", Parts: modelParts})
+			}
+		}()
+
 		for {
 			geminiResponse, err, ok := next()
 			if !ok {
@@ -470,7 +482,9 @@ func (c *GeminiChat) SendStreaming(ctx context.Context, contents ...any) (ChatRe
 				for _, part := range content.Parts {
 					if part.Text != "" || part.FunctionCall != nil {
 						partsIsEmpty = false
-						break
+					}
+					if partHasData(part) {
+						modelParts = append(modelParts, part)
 					}
 				}
 			}
@@ -478,15 +492,22 @@ func (c *GeminiChat) SendStreaming(ctx context.Context, contents ...any) (ChatRe
 				// This happens when there is empty content with the finish reason (STOP) to indicate that streaming response is finished.
 				// xref: https://github.com/GoogleCloudPlatform/kubectl-ai/issues/306
 				log.V(1).Info("empty response probably with STOP finishedReason")
-				return
+				continue
 			}
-			c.history = append(c.history, content)
 			// yield only when we have a non-empty response
 			if !yield(&GeminiChatResponse{geminiResponse: geminiResponse}, err) {
 				return
 			}
 		}
 	}, nil
+}
+
+// partHasData reports whether the part carries content. A part holding only a thought
+// signature is not valid in a request.
+func partHasData(part *genai.Part) bool {
+	return part.Text != "" || part.InlineData != nil || part.FileData != nil ||
+		part.FunctionCall != nil || part.FunctionResponse != nil ||
+		part.ExecutableCode != nil || part.CodeExecutionResult != nil
 }
 
 func (c *GeminiChat) Initialize(messages []*api.Message) error {
