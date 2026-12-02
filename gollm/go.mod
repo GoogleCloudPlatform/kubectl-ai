@@ -17,7 +17,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/bedrockruntime v1.50.4
 	github.com/ollama/ollama v0.40.18
 	github.com/openai/openai-go v1.12.0
-	google.golang.org/genai v1.8.0
+	google.golang.org/genai v1.79.1
 	k8s.io/klog/v2 v2.130.1
 )
 
