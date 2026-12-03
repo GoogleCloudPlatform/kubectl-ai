@@ -25,6 +25,8 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path"
+	"strconv"
 	"strings"
 
 	"google.golang.org/genai"
@@ -197,6 +199,41 @@ type GoogleAIClient struct {
 
 var _ Client = &GoogleAIClient{}
 
+// supportsSamplingParams follows the Gemini 3.6 API changes, which deprecate
+// sampling parameters for Gemini 3.5 Flash-Lite, 3.6 Flash, and later models.
+// The Gemini 2.5 routed names below are also served by those newer models.
+func supportsSamplingParams(model string) bool {
+	model = path.Base(model)
+	if model == "gemini-2.5-pro" || model == "gemini-2.5-flash" {
+		return false
+	}
+
+	version, found := strings.CutPrefix(model, "gemini-")
+	if !found {
+		return true
+	}
+	version, _, found = strings.Cut(version, "-")
+	if !found {
+		return true
+	}
+	parts := strings.Split(version, ".")
+	if len(parts) > 2 {
+		return true
+	}
+	major, err := strconv.Atoi(parts[0])
+	if err != nil {
+		return true
+	}
+	minor := 0
+	if len(parts) == 2 {
+		minor, err = strconv.Atoi(parts[1])
+		if err != nil {
+			return true
+		}
+	}
+	return major < 3 || major == 3 && minor < 5
+}
+
 // ListModels lists the models available in the Gemini API.
 func (c *GoogleAIClient) ListModels(ctx context.Context) (modelNames []string, err error) {
 	for model, err := range c.client.Models.All(ctx) {
@@ -257,10 +294,6 @@ func (c *GoogleAIClient) GenerateCompletion(ctx context.Context, request *Comple
 
 // StartChat starts a new chat with the model.
 func (c *GoogleAIClient) StartChat(systemPrompt string, model string) Chat {
-	// Some values that are recommended by aistudio
-	temperature := float32(1.0)
-	topK := float32(40)
-	topP := float32(0.95)
 	maxOutputTokens := int32(8192)
 
 	chat := &GeminiChat{
@@ -272,13 +305,19 @@ func (c *GoogleAIClient) StartChat(systemPrompt string, model string) Chat {
 					{Text: systemPrompt},
 				},
 			},
-			Temperature:      &temperature,
-			TopK:             &topK,
-			TopP:             &topP,
 			MaxOutputTokens:  maxOutputTokens,
 			ResponseMIMEType: "text/plain",
 		},
 		history: []*genai.Content{},
+	}
+	if supportsSamplingParams(model) {
+		// Some values that are recommended by aistudio
+		temperature := float32(1.0)
+		topK := float32(40)
+		topP := float32(0.95)
+		chat.genConfig.Temperature = &temperature
+		chat.genConfig.TopK = &topK
+		chat.genConfig.TopP = &topP
 	}
 
 	if chat.model == "gemma-3-27b-it" {
