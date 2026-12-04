@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"strconv"
 	"testing"
 	"time"
 
@@ -36,10 +37,11 @@ func TestKubectlMCPServerHTTPClientIntegration(t *testing.T) {
 	toolset.RegisterTool(&stubTool{})
 
 	port := getFreePort(t)
+	listenAddress := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 
 	workDir := t.TempDir()
 
-	server, err := newKubectlMCPServer(ctx, "", toolset, workDir, false, "streamable-http", port, mcpauth.Config{})
+	server, err := newKubectlMCPServer(ctx, "", toolset, workDir, false, "streamable-http", listenAddress, mcpauth.Config{})
 	if err != nil {
 		t.Fatalf("failed to create MCP server: %v", err)
 	}
@@ -176,4 +178,136 @@ func (stubTool) IsInteractive(map[string]any) (bool, error) {
 
 func (stubTool) CheckModifiesResource(map[string]any) string {
 	return "no"
+}
+
+func TestOptionsInitDefaultsMCPListenAddress(t *testing.T) {
+	var opt Options
+	opt.InitDefaults()
+
+	if opt.MCPListenAddress != defaultMCPListenAddress {
+		t.Fatalf("expected default MCPListenAddress %q, got %q", defaultMCPListenAddress, opt.MCPListenAddress)
+	}
+	if opt.HTTPPort != defaultMCPHTTPPort {
+		t.Fatalf("expected default HTTPPort %d, got %d", defaultMCPHTTPPort, opt.HTTPPort)
+	}
+}
+
+func TestMCPListenAddressResolution(t *testing.T) {
+	tests := []struct {
+		name       string
+		configYAML string
+		args       []string
+		want       string
+		wantErr    bool
+	}{
+		{
+			name: "default uses localhost:9080",
+			want: "localhost:9080",
+		},
+		{
+			name: "explicit --mcp-listen-address IPv4",
+			args: []string{"--mcp-listen-address=0.0.0.0:9090"},
+			want: "0.0.0.0:9090",
+		},
+		{
+			name: "explicit --mcp-listen-address IPv6",
+			args: []string{"--mcp-listen-address=[::1]:9090"},
+			want: "[::1]:9090",
+		},
+		{
+			name:    "empty --mcp-listen-address returns error",
+			args:    []string{"--mcp-listen-address="},
+			wantErr: true,
+		},
+		{
+			name: "legacy --http-port binds to localhost",
+			args: []string{"--http-port=9999"},
+			want: "localhost:9999",
+		},
+		{
+			name:    "out-of-range --http-port returns error",
+			args:    []string{"--http-port=70000"},
+			wantErr: true,
+		},
+		{
+			name:    "zero --http-port returns error",
+			args:    []string{"--http-port=0"},
+			wantErr: true,
+		},
+		{
+			name: "explicit --mcp-listen-address takes priority over --http-port",
+			args: []string{"--mcp-listen-address=0.0.0.0:9090", "--http-port=9999"},
+			want: "0.0.0.0:9090",
+		},
+		{
+			name:       "config mcpListenAddress",
+			configYAML: "mcpListenAddress: 127.0.0.1:9191\n",
+			want:       "127.0.0.1:9191",
+		},
+		{
+			name:       "config httpPort binds to localhost",
+			configYAML: "httpPort: 9292\n",
+			want:       "localhost:9292",
+		},
+		{
+			name:       "config mcpListenAddress takes priority over config httpPort",
+			configYAML: "mcpListenAddress: 127.0.0.1:9191\nhttpPort: 9292\n",
+			want:       "127.0.0.1:9191",
+		},
+		{
+			name:       "CLI --mcp-listen-address overrides config httpPort",
+			configYAML: "httpPort: 9292\n",
+			args:       []string{"--mcp-listen-address=0.0.0.0:9393"},
+			want:       "0.0.0.0:9393",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var opt Options
+			opt.InitDefaults()
+
+			if tc.configYAML != "" {
+				if err := opt.LoadConfiguration([]byte(tc.configYAML)); err != nil {
+					t.Fatalf("LoadConfiguration failed: %v", err)
+				}
+			}
+
+			cmd, err := BuildRootCommand(&opt)
+			if err != nil {
+				t.Fatalf("BuildRootCommand failed: %v", err)
+			}
+			if err := cmd.Flags().Parse(tc.args); err != nil {
+				t.Fatalf("Parse failed: %v", err)
+			}
+
+			got, err := resolveMCPListenAddress(opt)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected error, got listen address %q", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("expected listen address %q, got %q", tc.want, got)
+			}
+		})
+	}
+}
+
+func TestKubectlMCPServerEmptyListenAddress(t *testing.T) {
+	ctx := context.Background()
+	toolset := tools.Tools{}
+	toolset.Init()
+
+	server, err := newKubectlMCPServer(ctx, "", toolset, t.TempDir(), false, "streamable-http", "", mcpauth.Config{})
+	if err != nil {
+		t.Fatalf("newKubectlMCPServer failed: %v", err)
+	}
+	if err := server.Serve(ctx); err == nil {
+		t.Fatal("expected Serve to fail with empty listen address")
+	}
 }

@@ -23,10 +23,12 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -51,6 +53,11 @@ var (
 	version = "dev"
 	commit  = "none"
 	date    = "unknown"
+)
+
+const (
+	defaultMCPHTTPPort      = 9080
+	defaultMCPListenAddress = "localhost:9080"
 )
 
 func BuildRootCommand(opt *Options) (*cobra.Command, error) {
@@ -99,7 +106,9 @@ type Options struct {
 	MaxIterations int  `json:"maxIterations,omitempty"`
 	// MCPServerMode is the mode of the MCP server. only works with --mcp-server.
 	MCPServerMode string `json:"mcpServerMode,omitempty"`
-	// Set the HTTP endpoint port for the MCP server when using HTTP transports like streamable-http.
+	// MCPListenAddress is the address to listen on for the MCP server when using HTTP transports like streamable-http.
+	MCPListenAddress string `json:"mcpListenAddress,omitempty"`
+	// HTTPPort sets the HTTP endpoint port for the MCP server (deprecated: use MCPListenAddress).
 	HTTPPort int `json:"httpPort,omitempty"`
 
 	// MCP server OAuth 2.1 bearer authentication (streamable-http mode only).
@@ -188,8 +197,9 @@ func (o *Options) InitDefaults() {
 	o.SkipVerifySSL = false
 	// Default MCP server mode is stdio
 	o.MCPServerMode = "stdio"
-	// Default port for HTTP endpoint when using streamable-http mode
-	o.HTTPPort = 9080
+	// Default listen address and port for HTTP endpoint when using streamable-http mode
+	o.MCPListenAddress = defaultMCPListenAddress
+	o.HTTPPort = defaultMCPHTTPPort
 	// MCP server authentication is opt-in and disabled by default
 	o.MCPAuthIssuer = ""
 	o.MCPAuthAudience = ""
@@ -336,7 +346,8 @@ func (opt *Options) bindCLIFlags(f *pflag.FlagSet) error {
 	f.StringArrayVar(&opt.ToolConfigPaths, "custom-tools-config", opt.ToolConfigPaths, "path to custom tools config file or directory")
 	f.BoolVar(&opt.MCPClient, "mcp-client", opt.MCPClient, "enable MCP client mode to connect to external MCP servers")
 	f.StringVar(&opt.MCPServerMode, "mcp-server-mode", opt.MCPServerMode, "mode of the MCP server. Supported values: stdio, streamable-http")
-	f.IntVar(&opt.HTTPPort, "http-port", opt.HTTPPort, "port for the HTTP endpoint in MCP server mode (used with --mcp-server when --mcp-server-mode is streamable-http)")
+	f.StringVar(&opt.MCPListenAddress, "mcp-listen-address", opt.MCPListenAddress, "address to listen on for the MCP server in streamable-http mode")
+	f.IntVar(&opt.HTTPPort, "http-port", opt.HTTPPort, "deprecated: use --mcp-listen-address instead. Port for the HTTP endpoint in MCP server mode (listens on localhost)")
 	f.StringVar(&opt.MCPAuthIssuer, "mcp-auth-issuer", opt.MCPAuthIssuer, "OAuth 2.1 authorization server base URL (JWT issuer). Non-empty enables Bearer authentication on the MCP server's streamable-http endpoint")
 	f.StringVar(&opt.MCPAuthAudience, "mcp-auth-audience", opt.MCPAuthAudience, "expected JWT audience (this MCP server's resource identifier). Required when --mcp-auth-issuer is set")
 	f.StringVar(&opt.MCPAuthJWKSURL, "mcp-auth-jwks-url", opt.MCPAuthJWKSURL, "optional override for the JWKS URL; empty uses OIDC discovery from the issuer")
@@ -708,10 +719,35 @@ func resolveKubeConfigPath(opt *Options) error {
 	return nil
 }
 
+func resolveMCPListenAddress(opt Options) (string, error) {
+	if opt.MCPListenAddress == "" {
+		return "", fmt.Errorf("--mcp-listen-address must not be empty")
+	}
+	if opt.MCPListenAddress != defaultMCPListenAddress {
+		return opt.MCPListenAddress, nil
+	}
+	if opt.HTTPPort != defaultMCPHTTPPort {
+		if opt.HTTPPort < 1 || opt.HTTPPort > 65535 {
+			return "", fmt.Errorf("invalid --http-port %d: must be between 1 and 65535", opt.HTTPPort)
+		}
+		return net.JoinHostPort("localhost", strconv.Itoa(opt.HTTPPort)), nil
+	}
+	return opt.MCPListenAddress, nil
+}
+
 func startMCPServer(ctx context.Context, opt Options) error {
 	workDir := filepath.Join(os.TempDir(), "kubectl-ai-mcp")
 	if err := os.MkdirAll(workDir, 0o755); err != nil {
 		return fmt.Errorf("error creating work directory: %w", err)
+	}
+
+	var listenAddress string
+	if opt.MCPServerMode == "streamable-http" {
+		var err error
+		listenAddress, err = resolveMCPListenAddress(opt)
+		if err != nil {
+			return err
+		}
 	}
 
 	authConfig := mcpauth.Config{
@@ -727,7 +763,7 @@ func startMCPServer(ctx context.Context, opt Options) error {
 		klog.Warningf("--mcp-auth-issuer is set but --mcp-server-mode is %q; authentication only applies to streamable-http and will be ignored", opt.MCPServerMode)
 	}
 
-	mcpServer, err := newKubectlMCPServer(ctx, opt.KubeConfigPath, tools.Default(), workDir, opt.ExternalTools, opt.MCPServerMode, opt.HTTPPort, authConfig)
+	mcpServer, err := newKubectlMCPServer(ctx, opt.KubeConfigPath, tools.Default(), workDir, opt.ExternalTools, opt.MCPServerMode, listenAddress, authConfig)
 	if err != nil {
 		return fmt.Errorf("creating mcp server: %w", err)
 	}
