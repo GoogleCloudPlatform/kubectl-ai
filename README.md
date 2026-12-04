@@ -447,10 +447,10 @@ This creates a powerful **tool aggregation hub** where kubectl-ai acts as both:
 To serve clients over HTTP using the streamable transport, run:
 
 ```bash
-kubectl-ai --mcp-server --mcp-server-mode streamable-http --http-port 9080
+kubectl-ai --mcp-server --mcp-server-mode streamable-http --mcp-listen-address localhost:9080
 ```
 
-This starts an MCP endpoint at `http://localhost:9080/mcp`.
+This starts an MCP endpoint at `http://localhost:9080/mcp` (loopback by default).
 
 The enhanced mode provides AI clients with access to both Kubernetes operations and general-purpose tools (filesystem, web search, databases, etc.) through a single MCP endpoint.
 
@@ -459,7 +459,7 @@ The enhanced mode provides AI clients with access to both Kubernetes operations 
 The `streamable-http` endpoint is unauthenticated by default — anyone who can reach the port can run `kubectl` and `bash`. For non-localhost use, turn the server into an OAuth 2.1 Resource Server that requires a Bearer access token (verified locally against an authorization server's JWKS, e.g. [AuthGate](https://github.com/go-authgate/authgate)):
 
 ```bash
-kubectl-ai --mcp-server --mcp-server-mode streamable-http --http-port 9080 \
+kubectl-ai --mcp-server --mcp-server-mode streamable-http --mcp-listen-address 0.0.0.0:9080 \
   --mcp-auth-issuer https://authgate.corp \
   --mcp-auth-audience https://kubectl-ai.corp/mcp
 ```
