@@ -28,10 +28,10 @@ kubectl-ai --mcp-server --external-tools
 Run the server with the streamable HTTP transport to serve compatible MCP clients (including kubectl-ai MCP client mode) over HTTP:
 
 ```bash
-kubectl-ai --mcp-server --mcp-server-mode streamable-http --http-port 9080
+kubectl-ai --mcp-server --mcp-server-mode streamable-http --mcp-listen-address localhost:9080
 ```
 
-This listens on `http://localhost:9080/mcp` by default.
+This listens on `http://localhost:9080/mcp` by default (loopback only). To expose the endpoint on another interface, pass an explicit host and port such as `--mcp-listen-address 0.0.0.0:9080` or `--mcp-listen-address [::1]:9080`.
 
 > **Warning:** Without authentication, anyone who can reach this port can execute
 > arbitrary `kubectl` and `bash` commands through the MCP protocol. When exposing
@@ -52,7 +52,7 @@ Authentication is **opt-in**: if `--mcp-auth-issuer` is not set, the endpoint
 behaves exactly as before (no authentication, no metadata endpoint).
 
 ```bash
-kubectl-ai --mcp-server --mcp-server-mode streamable-http --http-port 9080 \
+kubectl-ai --mcp-server --mcp-server-mode streamable-http --mcp-listen-address 0.0.0.0:9080 \
   --mcp-auth-issuer https://authgate.corp \
   --mcp-auth-audience https://kubectl-ai.corp/mcp
 ```
@@ -229,16 +229,17 @@ Additional tools are available depending on the configured MCP servers:
 
 ## Command Line Options
 
-| Flag                  | Default          | Description                                                                                                           |
-| --------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `--mcp-server`        | `false`          | Run in MCP server mode                                                                                                |
-| `--external-tools`    | `false`          | Discover and expose external MCP tools (requires --mcp-server)                                                        |
-| `--kubeconfig`        | `~/.kube/config` | Path to kubeconfig file                                                                                               |
-| `--mcp-server-mode`   | `stdio`          | Transport for the MCP server (`stdio` or `streamable-http`)                                                           |
-| `--http-port`         | `9080`           | Port for the HTTP endpoint when using `streamable-http` modes                                                         |
-| `--mcp-auth-issuer`   | `""`             | OAuth 2.1 authorization server base URL (JWT issuer). Non-empty enables Bearer auth on the `streamable-http` endpoint |
-| `--mcp-auth-audience` | `""`             | Expected JWT audience (this server's resource identifier). Required when `--mcp-auth-issuer` is set                   |
-| `--mcp-auth-jwks-url` | `""`             | Optional override for the JWKS URL; empty uses OIDC discovery from the issuer                                         |
+| Flag                   | Default          | Description                                                                                                                |
+| ---------------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `--mcp-server`         | `false`          | Run in MCP server mode                                                                                                     |
+| `--external-tools`     | `false`          | Discover and expose external MCP tools (requires --mcp-server)                                                             |
+| `--kubeconfig`         | `~/.kube/config` | Path to kubeconfig file                                                                                                    |
+| `--mcp-server-mode`    | `stdio`          | Transport for the MCP server (`stdio` or `streamable-http`)                                                                |
+| `--mcp-listen-address` | `localhost:9080` | Address to listen on for the MCP server in `streamable-http` mode (e.g. `0.0.0.0:9080`, `[::1]:9080`)                      |
+| `--http-port`          | *(unset)*        | Deprecated: use `--mcp-listen-address`. Port for the HTTP endpoint on `localhost` when using `streamable-http` mode        |
+| `--mcp-auth-issuer`    | `""`             | OAuth 2.1 authorization server base URL (JWT issuer). Non-empty enables Bearer auth on the `streamable-http` endpoint      |
+| `--mcp-auth-audience`  | `""`             | Expected JWT audience (this server's resource identifier). Required when `--mcp-auth-issuer` is set                        |
+| `--mcp-auth-jwks-url`  | `""`             | Optional override for the JWKS URL; empty uses OIDC discovery from the issuer                                              |
 
 ## Architecture
 

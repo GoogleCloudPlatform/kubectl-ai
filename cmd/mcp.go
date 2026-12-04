@@ -36,11 +36,11 @@ type kubectlMCPServer struct {
 	workDir       string
 	mcpManager    *mcp.Manager   // Add MCP manager for external tool calls
 	mcpServerMode string         // Server mode (e.g., "streamable-http", "stdio")
-	httpPort      int            // Port for HTTP-based server modes
+	listenAddress string         // Listen address for HTTP-based server modes (e.g. "localhost:9080")
 	authConfig    mcpauth.Config // OAuth 2.1 bearer auth (only used in streamable-http mode; disabled when Issuer is empty)
 }
 
-func newKubectlMCPServer(ctx context.Context, kubectlConfig string, t tools.Tools, workDir string, exposeExternalTools bool, serverMode string, httpPort int, authConfig mcpauth.Config) (*kubectlMCPServer, error) {
+func newKubectlMCPServer(ctx context.Context, kubectlConfig string, t tools.Tools, workDir string, exposeExternalTools bool, serverMode string, listenAddress string, authConfig mcpauth.Config) (*kubectlMCPServer, error) {
 	// Register built-in tools (bash and kubectl) which require an executor.
 	// In MCP server mode, we use a local executor since there's no sandbox.
 	executor := sandbox.NewLocalExecutor()
@@ -57,7 +57,7 @@ func newKubectlMCPServer(ctx context.Context, kubectlConfig string, t tools.Tool
 		),
 		tools:         t,
 		mcpServerMode: serverMode,
-		httpPort:      httpPort,
+		listenAddress: listenAddress,
 		authConfig:    authConfig,
 	}
 
@@ -176,10 +176,12 @@ func (s *kubectlMCPServer) Serve(ctx context.Context) error {
 
 	switch s.mcpServerMode {
 	case "streamable-http":
+		if s.listenAddress == "" {
+			return fmt.Errorf("listen address must not be empty in streamable-http mode")
+		}
 		// Start the server in streamable HTTP mode
-		klog.Infof("Starting MCP server in streamable HTTP mode on port %d", s.httpPort)
+		klog.Infof("Starting MCP server in streamable HTTP mode on %s", s.listenAddress)
 		mcpHandler := server.NewStreamableHTTPServer(s.server)
-		endpoint := fmt.Sprintf(":%d", s.httpPort)
 
 		if s.authConfig.Enabled() {
 			// OAuth 2.1 Resource Server: require a valid Bearer access token on
@@ -191,12 +193,12 @@ func (s *kubectlMCPServer) Serve(ctx context.Context) error {
 			mux := http.NewServeMux()
 			mux.Handle(mcpauth.PRMPath, s.authConfig.PRMHandler())
 			mux.Handle("/mcp", verifier.Middleware(mcpHandler))
-			klog.Infof("Listening for streamable HTTP connections on port %d (authentication enabled)", s.httpPort)
-			return http.ListenAndServe(endpoint, mux)
+			klog.Infof("Listening for streamable HTTP connections on %s (authentication enabled)", s.listenAddress)
+			return http.ListenAndServe(s.listenAddress, mux)
 		}
 
-		klog.Infof("Listening for streamable HTTP connections on port %d", s.httpPort)
-		return mcpHandler.Start(endpoint)
+		klog.Infof("Listening for streamable HTTP connections on %s", s.listenAddress)
+		return mcpHandler.Start(s.listenAddress)
 	default:
 		return server.ServeStdio(s.server)
 	}
