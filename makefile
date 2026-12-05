@@ -149,7 +149,7 @@ install: build ## Install the binary to $(GOPATH_BIN)
 # --- Testing ---
 test: ## Run tests
 	@echo "λ Running tests..."
-	go test ./...
+	./dev/ci/presubmits/go-test.sh
 
 test-verbose: ## Run tests with verbose output
 	@echo "λ Running tests (verbose)..."

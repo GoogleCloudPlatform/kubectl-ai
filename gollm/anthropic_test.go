@@ -469,9 +469,23 @@ func TestGetAnthropicModel(t *testing.T) {
 
 	t.Run("explicit model is highest priority", func(t *testing.T) {
 		anthropicDefaultModel = "env-model"
-		got := getAnthropicModel("explicit-model")
-		if got != "explicit-model" {
-			t.Errorf("expected 'explicit-model', got %q", got)
+		got := getAnthropicModel("claude-opus-4-6")
+		if got != "claude-opus-4-6" {
+			t.Errorf("expected 'claude-opus-4-6', got %q", got)
+		}
+	})
+
+	t.Run("non-claude model falls back to env var", func(t *testing.T) {
+		anthropicDefaultModel = "env-model"
+		got := getAnthropicModel("gemini-2.5-pro")
+		if got != "env-model" {
+			t.Errorf("expected 'env-model', got %q", got)
+		}
+
+		anthropicDefaultModel = ""
+		got = getAnthropicModel("gemini-2.5-pro")
+		if got != "claude-sonnet-4-6" {
+			t.Errorf("expected 'claude-sonnet-4-6', got %q", got)
 		}
 	})
 
