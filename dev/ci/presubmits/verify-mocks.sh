@@ -20,6 +20,12 @@ set -o pipefail
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd ${REPO_ROOT}
 
+GOBIN="$(go env GOBIN)"
+if [[ -z "${GOBIN}" ]]; then
+  GOBIN="$(go env GOPATH)/bin"
+fi
+export PATH="${GOBIN}:${PATH}"
+
 if ! command -v mockgen &> /dev/null; then
   echo "mockgen not found, installing..."
   go install go.uber.org/mock/mockgen@latest
